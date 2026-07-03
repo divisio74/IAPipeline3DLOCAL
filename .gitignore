@@ -1,0 +1,35 @@
+# SECRETS — ne JAMAIS commit
+.roblox_key
+*.key
+
+# environnements Python (recréés par setup.ps1 / SETUP.md)
+.venv/
+.venv-rig/
+__pycache__/
+*.pyc
+
+# dépôts externes (clonés par SETUP.md)
+third_party/*
+!third_party/.gitkeep
+
+# poids de modèles (téléchargés automatiquement au premier lancement)
+models/*
+!models/.gitkeep
+
+# sorties de génération (lourdes, propres à chaque machine)
+bench/inputs/*
+bench/views/*
+bench/out/*
+bench/rig/*
+bench/current/*
+bench/brainrot_src/*
+!bench/inputs/.gitkeep
+!bench/views/.gitkeep
+!bench/out/.gitkeep
+!bench/rig/.gitkeep
+!bench/current/.gitkeep
+!bench/brainrot_src/.gitkeep
+
+# expériences LoRA (checkpoints lourds)
+bench/lora_dataset/
+bench/lora_out*/

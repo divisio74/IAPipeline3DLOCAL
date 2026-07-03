@@ -1,0 +1,46 @@
+# ============================================================
+#  Dépendances Python (installées par setup.ps1 dans le venv 3.10)
+#  NB: torch + torchvision sont installés séparément (build CUDA cu121)
+#      via setup.ps1, PAS ici, pour garantir la bonne roue GPU.
+# ============================================================
+
+# --- Génération d'image (étape txt2img) ---
+diffusers>=0.27.0
+# transformers verrouillé en 4.49 : la 5.x renomme les ViT/DINO (casse TripoSR),
+# et la 4.50+ bloque torch.load des .bin (casse Hunyuan3D delight) sauf torch>=2.6.
+transformers==4.49.0
+accelerate>=0.27.0
+safetensors>=0.4.0
+sentencepiece>=0.2.0
+invisible-watermark>=0.2.0
+
+# --- Détourage (étape rembg) ---
+rembg>=2.0.50
+onnxruntime>=1.17.0
+
+# --- Image -> Mesh (TripoSR) ---
+# TripoSR est installé depuis GitHub par setup.ps1 (pas sur PyPI).
+# Ses dépendances clés :
+omegaconf>=2.3.0
+einops>=0.7.0
+trimesh>=4.0.0
+huggingface-hub>=0.20.0
+pillow>=10.0.0
+numpy>=1.24,<2.0
+scikit-image>=0.22.0
+
+# --- Sons des monstres (Stable Audio Open via diffusers) ---
+soundfile>=0.12.0
+torchsde>=0.2.6
+
+# --- Utilitaires pipeline ---
+pyyaml>=6.0
+rich>=13.0.0          # affichage console propre
+# NB: le marching cubes de TripoSR (torchmcubes) n'est PAS requis : la pipeline
+# utilise un repli scikit-image (déjà listé ci-dessus). Ne pas remettre
+# torchmcubes ici, il n'est pas sur PyPI et casserait l'install.
+
+# --- Ajouts pipelines A+B (2026-07-03) ---
+scipy>=1.11.0          # fusion_headcut (cle chromatique)
+requests>=2.31.0       # upload Open Cloud + telechargement mesh
+peft>=0.19.0           # optionnel : entrainement LoRA brainrot

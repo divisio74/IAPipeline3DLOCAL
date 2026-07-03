@@ -1,0 +1,242 @@
+# ============================================================
+#  Configuration de la pipeline Prompt -> Créature 3D game-ready
+# ============================================================
+
+project:
+  output_dir: "output"      # dossier où sont écrits les assets générés
+  models_dir: "models"      # cache des poids téléchargés
+  seed: -1                  # -1 = aléatoire, sinon valeur fixe pour reproductibilité
+
+# ---- Étape 1 : prompt ----
+prompt:
+  # Template appliqué autour du prompt utilisateur pour cadrer le style "créature"
+  # Le template entoure {subject} pour garantir une créature unique, plein
+  # corps, debout, de face (indispensable à la reconstruction 3D + au rig).
+  # {style} porte l'esthétique : modifiable selon le projet.
+  # Court (< 77 tokens CLIP, sinon la fin est tronquée). Garde l'essentiel :
+  # créature unique, plein corps de face, fond uni — clés de la reconstruction.
+  # ORDRE = priorité (CLIP tronque à 77 tokens). On met D'ABORD tout ce qui est
+  # critique pour la reconstruction 3D : pose bipède de face + corps PLEIN et
+  # LISSE (anti-pics) + fond clair uni. Le {style} (gore/esthétique) finit en
+  # dernier : s'il est tronqué, on ne perd que de la déco, pas la structure.
+  template: >-
+    {subject}, one solo monster alone, full-body bipedal, standing perfectly
+    UPRIGHT and straight, tall, A-pose, arms out to the sides, straight legs
+    apart, front view, solid bulky body, smooth, no thin parts, plain bright
+    light grey background, evenly lit, {style}
+  # Le détail doit vivre dans la TEXTURE (peau, sang, pourriture), PAS dans la
+  # géométrie (sinon Hunyuan fait des pics). D'où "detailed skin/flesh texture".
+  style: >-
+    creepy horror monster, detailed rotting bloody skin texture, high contrast
+  negative: >-
+    turnaround, character sheet, multiple views, back view, side view,
+    two characters, multiple creatures, two creatures, couple, pair, twins,
+    two bodies, second figure, group, crowd, family, duplicate, clone,
+    cropped, close-up, blurry, text,
+    watermark, cluttered background, busy background, dark background,
+    cute, colorful, cheerful, flat 2d,
+    dark, dim lighting, deep shadows, dramatic lighting, underexposed, silhouette,
+    vehicle, tank, tank treads, caterpillar tracks, wheels, machine on wheels,
+    dense spikes, thin needles, thin spikes, spikes, sharp protrusions, antennae,
+    blades, saw blades, protruding rods, thin metal rods, hooks, rebar, wires,
+    cables, fine ornate clutter, sharp,
+    skeletal, skeleton, bony, ribcage, skinny, emaciated, gaunt, thin body, starved,
+    mist, fog, smoke, haze, atmospheric,
+    thin wispy spindly limbs, insect legs,
+    arms touching torso, arms crossed, hands hidden, hands in pockets,
+    arms raised horizontal, arms above shoulders,
+    hunched, hunched back, bent over, leaning forward, slouching, stooped, bowing,
+    crouching, curled up, fetal pose, sitting, arms wrapped around body,
+    tangled limbs, ball shape, blob, tentacle mass, holding objects, extra limbs
+
+# ---- Étape 2 : Text -> Image (SDXL) ----
+txt2img:
+  model_id: "stabilityai/stable-diffusion-xl-base-1.0"
+  width: 1024
+  height: 1024
+  steps: 30
+  guidance_scale: 7.0
+  # Optimisations mémoire indispensables pour 10 Go de VRAM
+  enable_cpu_offload: true
+  enable_vae_slicing: true
+  enable_attention_slicing: true
+
+# ---- Étape 3 : détourage ----
+rembg:
+  enabled: true
+  model: "isnet-general-use"  # bien plus précis que u2net sur les détails fins
+  alpha_matting: true         # raffine les bords (aiguilles, outils) -> détourage net
+  fg_threshold: 240
+  bg_threshold: 15
+  erode_size: 3
+
+# ---- Étape 4 : Image -> Mesh ----
+img2mesh:
+  backend: "hunyuan3d"      # hunyuan3d (meilleure forme+texture) | sf3d | triposr
+  hunyuan3d:
+    model_id: "tencent/Hunyuan3D-2"
+    max_faces: 16000        # réduction de faces (mesh game-ready après FaceReducer)
+    cpu_offload: false      # CASSÉ sur cette version (déplace sur CPU puis plante -> tout
+                            # tournait sur CPU = lenteur extrême). La VRAM tient sans (shape ~6 Go).
+    # --- Vitesse : 384 par défaut = volume énorme -> extraction/nettoyage CPU
+    # interminable. 256 = ~3,4x moins de voxels, mesh bien plus léger, beaucoup
+    # plus rapide (forme un peu moins fine, acceptable pour un monstre de jeu).
+    octree_resolution: 256
+    num_inference_steps: 30 # 50 -> 30 : plus rapide, qualité forme quasi identique
+    flashvdm: false         # DÉSACTIVÉ : suspecté de bloquer (marching cubes CPU très lent)
+    # Seuil d'érosion des pics par courbure (Laplacien/arête). Plus BAS = plus
+    # agressif. 3.0 = retire les échardes sans toucher aux membres lisses (le
+    # corps est <1.8, les pics >3). Descendre vers 2.5 si des pics persistent.
+    spike_pointiness: 3.0
+  sf3d:
+    model_id: "stabilityai/stable-fast-3d"
+    foreground_ratio: 0.85
+    bake_resolution: 2048   # ×2 précision texture/normal -> moins de zones blanches
+    remesh: "quad"          # none | triangle | quad (quad = idéal game-ready)
+    target_vertex_count: 12000  # ~×2 densité de maillage (détails fins des zombots)
+  triposr:
+    model_id: "stabilityai/TripoSR"
+    # Résolution du champ de densité : 256 = bon compromis qualité/VRAM
+    mc_resolution: 256
+    foreground_ratio: 0.85
+    chunk_size: 8192        # baisser si OOM (ex: 4096)
+
+# ---- Étape 5 : Post-traitement Blender (game-ready) ----
+postprocess:
+  enabled: true
+  # Chemin vers blender.exe ; auto-détecté si laissé vide
+  blender_path: ""
+  # Nettoyage des fragments flottants (îles déconnectées) sur la sortie SF3D
+  cleanup_floaters: true
+  floater_threshold: 0.03   # garde les îles >= 3% (évite de supprimer un membre)
+  target_tris: 15000        # budget polygones cible après décimation
+  smooth_shading: true
+  recalc_normals: true
+  unwrap_uv: true           # dépliage UV automatique (Smart UV Project)
+
+# ---- Étape 6 : export ----
+export:
+  format: "glb"             # glb (recommandé temps réel) | gltf | fbx | obj
+  apply_transform: true
+
+# ---- Banque de monstres par difficulté (pour le jeu) ----
+# Style adapté : facile = disproportions modérées ; très difficile = entité
+# "backrooms" distordue/glitchée. {subject} est tiré au hasard dans 'subjects'.
+difficulties:
+  facile:
+    style: "creepy Siren Head inspired humanoid, strange wrong head, pale rotting skin, a little blood, detailed flesh texture"
+    subjects:
+      - "hunched pale farmer ghoul"
+      - "rotting scarecrow man with burlap head"
+      - "gaunt hollow-eyed villager"
+      - "lumbering masked brute"
+      - "decayed plague doctor with beaked mask"
+      - "shambling bandaged mummy figure"
+      - "pale porcelain-faced doll man"
+      - "stitched ragdoll humanoid"
+    sound_style: "deep guttural animal growl, low beast, raspy"
+  moyen:
+    style: "creepy Siren Head inspired humanoid, eerie wrong head, gory bloody rotting flesh, exposed bone, detailed gore texture"
+    subjects:
+      - "tall faceless slender man in a black suit"
+      - "executioner with a heavy metal pyramid helmet"
+      - "hunched butcher with bloody apron and cleaver"
+      - "pale long-haired crawling woman"
+      - "patchwork stitched flesh golem"
+      - "gas-mask cultist with hooks and chains"
+      - "antlered wendigo with exposed ribs"
+      - "bloated hunched monster with a tiny head"
+    sound_style: "large monstrous beast snarl, guttural wet, threatening"
+  difficile:
+    style: "grotesque towering Siren Head inspired horror, monstrous wrong head, very gory, blood and exposed bone, peeled skin, detailed gore texture"
+    subjects:
+      - "towering siren-head creature with loudspeakers for a head"
+      - "many-mouthed flesh amalgam covered in teeth"
+      - "elongated screaming bone creature"
+      - "giant spider-legged human torso"
+      - "melting dripping wax humanoid"
+      - "faceless mannequin colossus"
+      - "fused mass of crawling limbs and faces"
+      - "rusted iron maiden golem leaking blood"
+    sound_style: "huge distorted monster roar, visceral horror, deep and wet"
+  tres_difficile:
+    style: "nightmarish Siren Head inspired abomination, horrifying wrong head, extreme gore, blood viscera torn flesh, detailed gore texture"
+    subjects:
+      - "impossible writhing backrooms entity"
+      - "mass of melted screaming faces"
+      - "fractured glitching humanoid made of static"
+      - "non-euclidean tangle of limbs and doors"
+      - "faceless smiling skinwalker"
+      - "abomination of teeth eyes and hands"
+      - "flickering shadow figure with too many joints"
+      - "corrupted error-creature, broken geometry"
+    sound_style: "glitchy distorted eldritch screech, broken digital backrooms horror, warped and reversed"
+
+# Ambiances tirées au sort et combinées au style (chaque monstre = vibe différent).
+ambiances:
+  - "rusted industrial decay"
+  - "wet fleshy body horror"
+  - "eldritch cosmic dread"
+  - "glitchy digital backrooms"
+  - "rotting decayed corpse"
+  - "uncanny porcelain doll"
+  - "smoke and deep shadow"
+  - "fungal infected growth"
+  - "dripping blood and viscera"
+  - "ancient cursed relic"
+
+# ---- Objets de loot (générés par la pipeline comme les monstres) ----
+items:
+  # Sujet INVENTÉ par le LLM (pas de listes figées). On garde juste le style.
+  deco:
+    style: "creepy horror prop, detailed 3d game asset, pale grimy, evenly lit, sharp"
+  weapon:
+    style: "hand-held firearm weapon, detailed 3d game asset, metal, evenly lit, sharp, plain"
+
+# ---- LLM local : invente un concept de monstre UNIQUE à chaque génération ----
+llm:
+  enabled: true
+  model_id: "Qwen/Qwen2.5-1.5B-Instruct"   # ouvert, léger (~3 Go), rapide
+  max_new_tokens: 40
+  temperature: 0.85         # baissé : 1.1 partait en non-bipèdes (chars/chenilles)
+  # Intensité injectée selon la difficulté
+  intensity:
+    facile: "Keep it only mildly unsettling, mostly humanoid, a little gore."
+    moyen: "Make it clearly monstrous, disturbing and bloody, disproportionate."
+    difficile: "Make it grotesque, towering, deeply horrifying and very gory."
+    tres_difficile: "Make it a nightmarish gory humanoid abomination, but still a single standing bipedal figure."
+  # Thèmes tirés au sort pour diversifier (loose inspiration) — orientés gore/creepy,
+  # PAS de machinerie/insectes/écrans (qui poussent SDXL vers les formes fines/pointues).
+  themes:
+    - "abandoned hospital"
+    - "slaughterhouse and meat"
+    - "old church and crypt"
+    - "rusted siren and loudspeakers"
+    - "cloth bag and stitched mask"
+    - "porcelain dolls and masks"
+    - "fungus and rot"
+    - "funeral, bones and graves"
+    - "childhood nightmares"
+    - "peeled skin and viscera"
+
+# ---- Sons des monstres (Stable Audio Open via diffusers) ----
+sound:
+  enabled: true
+  model_id: "stabilityai/stable-audio-open-1.0"
+  steps: 100
+  seconds: {spawn: 3.0, chase: 6.0, death: 3.0}
+  templates:
+    spawn: "{style}, sudden aggressive roar, monster appearing, single vocalization, dry close-mic"
+    chase: "{style}, continuous low growling and heavy breathing, seamless loop, relentless"
+    death: "{style}, dying death rattle, final wet groan, collapsing"
+  negative: "music, melody, song, speech, words, clean, silence"
+
+# ---- Étape 7 : rigging automatique (objectif final : asset prêt à l'emploi) ----
+rig:
+  enabled: true             # étape 7 active
+  backend: "blender"        # blender (humanoïde auto, fiable Windows) | unirig (exotique, install risquée)
+  output_format: "fbx"      # fbx = standard pour squelette + skinning (Unity/Unreal)
+  unirig:
+    repo_dir: "third_party/UniRig"
+    # paramètres réglés à l'intégration (nb d'os max, symétrie, etc.)
+
